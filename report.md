@@ -11,7 +11,7 @@ flowchart LR
     C --> D[Deepgram streaming STT]
     D --> E[Conversation context and Silero VAD]
     E --> F[Attach current + recent views]
-    F --> G[OpenAI Responses vision/language]
+    F --> G[Google Gemini vision/language]
     G --> H[Cartesia streaming TTS]
     H --> I[Browser audio playback]
     E -. user interruption .-> J[Pipecat cancellation]
@@ -24,15 +24,15 @@ flowchart LR
 
 ## Phase 1: Streaming ingestion and VAD
 
-Used the Pipecat SmallWebRTC browser transport for audio and video. The pipeline uses Deepgram streaming STT and Silero VAD with `start_secs=0.1`. The setting is configurable with `VAD_START_SECS`.
+Configured the Pipecat SmallWebRTC browser transport for audio and video with Deepgram streaming STT and Silero VAD using `start_secs=0.1` and `stop_secs=0.15`. These thresholds are configurable with `VAD_START_SECS` and `VAD_STOP_SECS`.
 
 ## Phase 2: Dynamic visual buffering and token optimization
 
-Added a camera processor that inspects frames no more than twice per second. It compares 64×64 grayscale thumbnails, keeps one changed keyframe, scales images to at most 336 pixels, and attaches it with the current view. Before each model turn it removes older image messages while preserving text conversation history.
+Added a camera processor that inspects frames no more than twice per second. It compares 64×64 grayscale thumbnails, keeps a configurable number of changed keyframes (default one), scales images to at most 336 pixels, and attaches them with the current view. Before each model turn it removes older image messages while preserving text conversation history.
 
 ## Phase 3: Pipelined inference and speech
 
-Kept the scaffold's streaming Deepgram → OpenAI Responses → Cartesia pipeline and set the default OpenAI model to `gpt-4.1-mini`. The system instruction requests one short spoken sentence and uses camera views for grounded follow-ups.
+Uses the hosted Deepgram → Google Gemini → Cartesia pipeline. Gemini receives filtered webcam views, and the system instruction requests one short spoken sentence. API calls require active provider credentials and available quota.
 
 ## Phase 4: Barge-in and optimization
 
@@ -47,37 +47,39 @@ Pipecat's normal VAD interruption path handles cancellation. A `BargeInTimer` ob
 - `stats.py`: p50/p95 summaries from the CSV outputs.
 - Six local unit tests cover thumbnail reduction, scene differences, image-message filtering, camera limits, and percentile calculation.
 
-The observer metrics exclude browser playback and the client/server trip. A client-side timer still needs to be recorded before evaluating the required end-to-end TTFAB target.
+The observer metrics are server-side and do not measure the complete client-side time from the end of the user's utterance to audio arriving for playback. A browser-side timer is still needed to measure the challenge's end-to-end TTFAB.
 
 # Results
 
 | Metric | Result |
 | --- | --- |
-| End-to-end client TTFAB p50 / p95 | Not measured yet |
-| Server VAD-stop to first TTS chunk p50 / p95 | Not measured yet |
-| Visual question accuracy | Not measured yet |
-| Barge-in stop p50 / p95 | Not measured yet |
-| Frame sampling ratio | Not measured yet |
+| End-to-end client TTFAB p50 / p95 | Unmeasured; browser playback and client/server transit are excluded from server observers |
+| Server user-to-bot speech | n=86; p50=2,904.8 ms; p95=10,736.1 ms |
+| Server VAD-stop to first TTS chunk | n=86; p50=2,747.9 ms; p95=10,581.1 ms |
+| Visual question accuracy | Unmeasured; no manually scored answer tally was recorded |
+| Barge-in stop after VAD detection | n=1; 3.4 ms; insufficient samples for a reliable percentile |
+| Frame sampling | 1,012 of 1,388 frames sampled (72.91%); latest logged request attached 2 images |
 
-No performance claim is made until live runs produce measurements.
+The server-side speech timings are well above 500 ms, so this run does not meet the latency target. End-to-end TTFAB remains unverified. Image attachment metrics confirm that camera frames reached the model context, but they do not establish visual answer accuracy.
 
 ## Lesson 7: one-change-at-a-time log
 
-The short-answer instruction and `gpt-4.1-mini` were already configured before this optimization pass, so there is no comparable pre-change latency for those two changes. The webcam reductions below are applied, but live timing and answer accuracy are pending. Use the same ten recordings and camera setup in [`benchmark-plan.md`](benchmark-plan.md) for each row.
+Use the hosted providers for every row, keep the Gemini model and spoken prompts constant, and change one setting at a time. The current run used 8 keyframes and 336 px images, so it is not the planned 3-keyframe baseline. Controlled comparison trials remain unmeasured.
 
-| Run | Single change from preceding configuration | TTFAB p50 / p95 | Visual correct / 10 | Status |
+| Run | Configuration | Server speech p50 / p95 | Visual correct / tested | Status |
 | --- | --- | --- | --- | --- |
-| Baseline | Existing short-answer prompt, `gpt-4.1-mini`, 3 keyframes, 448 px | Not measured | Not measured | No live run |
-| Keyframe trial | 3 → 1 keyframe; keep 448 px | Not measured | Not measured | Local unit test passed; live run blocked |
-| Image-size trial | 448 → 336 px; keep 1 keyframe | Not measured | Not measured | Local unit test passed; live run blocked |
+| Current hosted run | Gemini cascade; 8 keyframes, 336 px, context limit 100 | 2,904.8 / 10,736.1 ms (n=86) | Unmeasured | Recorded; server-side only |
+| 3-keyframe baseline | 3 keyframes, 448 px | Unmeasured | Unmeasured | Not run or scored |
+| One-keyframe trial | 1 keyframe, 448 px | Unmeasured | Unmeasured | Not run or scored |
+| Image-size trial | 1 keyframe, 336 px | Unmeasured | Unmeasured | Not run or scored |
 
 # What did not work
 
-The live bot could not be run in the managed command sandbox: Python hangs while creating a Windows local socket pair for its asyncio event loop. A Deepgram key is in the ignored local `.env`, but OpenAI and Cartesia keys are still missing. The async cancellation lesson passed when run outside the restricted sandbox and printed only “Listening done.” Run the project on the normal desktop after adding the remaining keys to `server/.env`.
+The 500 ms latency target was not achieved in the latest run: server speech p50 was about 2.9 seconds and p95 about 10.7 seconds. End-to-end browser TTFAB and visual answer accuracy were not measured. Only one interruption was timed, so the 3.4 ms result is preliminary. An earlier local-model run was much slower and is separate from these hosted-provider measurements.
 
 # Next improvements
 
-1. Run the scripted 50-prompt voice benchmark and record end-to-end first-audio time in the browser.
-2. Test 20–30 webcam scenarios with keyframe filtering on and off; calculate accuracy and image-reduction rates.
-3. Run ten interruptions, capture VAD detection delay and stop time, and tune false-trigger behavior.
-4. Record the 3–5 minute demo and fill in the measured results above.
+1. Measure end-to-end first-audio time in the browser across repeated turns.
+2. Score the already-tested webcam questions against written ground truth and report correct/total.
+3. Run at least ten interruptions and report the sample count and timing distribution.
+4. Compare controlled keyframe/image-size configurations if time permits, then record the 3–5 minute demo.

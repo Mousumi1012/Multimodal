@@ -1,6 +1,6 @@
 # Demo recording checklist (3–5 minutes)
 
-Before recording, add the three API keys to `server/.env`, run `uv sync`, and start the bot. Open `http://localhost:7860/client`, allow the microphone and camera, wear headphones, and keep the terminal visible beside the browser.
+Before recording, put valid Deepgram, Google Gemini, and Cartesia API keys in `server/.env`, run `uv sync`, and start the bot. Open `http://localhost:7860/client`, allow the microphone and camera, wear headphones, and keep the terminal visible beside the browser. Do not show `.env` or API keys in the recording.
 
 1. Ask a short voice-only question and show the bot's streamed spoken reply.
 2. Enable the webcam and ask “What am I holding?”
